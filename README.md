@@ -47,6 +47,7 @@ Configure the iOS app to POST to `http://<host>:8080/api/data` with the
 | `DATABASE_URL` | (required) | PostgreSQL URL or DSN, e.g. `postgres://user:pass@host:5432/db?sslmode=verify-full&sslrootcert=/etc/pg-ca/ca.crt`. The connection is retried for 60 s at startup. |
 | `READ_TOKEN` | (empty) | Required for read endpoints. Must start with `sk-`. |
 | `WRITE_TOKEN` | (empty) | Required for `POST /api/data`. Must start with `sk-`. |
+| `SA_READ_CALLERS` | (empty) | Kubernetes only. Also accept projected ServiceAccount tokens (audience `health-auto-export`, `Authorization: Bearer`) on read endpoints, as `system:serviceaccount:<ns>:<sa>=<name>,...`. The pod needs its own ServiceAccount token to read the API server's JWKS. |
 
 ## API
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/subtle"
 	"database/sql"
 	_ "embed"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -18,6 +20,9 @@ type Server struct {
 	db         *sql.DB
 	readToken  string
 	writeToken string
+	// 読みを Kubernetes の ServiceAccount token(Authorization: Bearer)でも受ける。nil なら READ_TOKEN だけ
+	readSA      *SATokenVerifier
+	seenCallers sync.Map
 }
 
 func NewServer(db *sql.DB, readToken, writeToken string) *Server {
@@ -69,8 +74,20 @@ func corsMiddleware(next http.Handler) http.Handler {
 
 func (s *Server) requireReadAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		token := r.Header.Get("api-key")
-		if token == "" || !strings.HasPrefix(token, "sk-") || token != s.readToken {
+		if bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && s.readSA != nil {
+			name, sub, err := s.readSA.Verify(r.Context(), bearer)
+			if err != nil {
+				log.Printf("SA token を拒否: %v", err)
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Unauthorized: Invalid read token"})
+				return
+			}
+			if _, seen := s.seenCallers.LoadOrStore(sub, true); !seen {
+				log.Printf("caller authenticated %s via=sa %s", name, sub)
+			}
+			next(w, r)
+			return
+		}
+		if !tokenMatches(r.Header.Get("api-key"), s.readToken) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Unauthorized: Invalid read token"})
 			return
 		}
@@ -80,13 +97,18 @@ func (s *Server) requireReadAuth(next http.HandlerFunc) http.HandlerFunc {
 
 func (s *Server) requireWriteAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		token := r.Header.Get("api-key")
-		if token == "" || !strings.HasPrefix(token, "sk-") || token != s.writeToken {
+		if !tokenMatches(r.Header.Get("api-key"), s.writeToken) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Unauthorized: Invalid write token"})
 			return
 		}
 		next(w, r)
 	}
+}
+
+// tokenMatches は静的トークンを定数時間で比べる。設定が空なら誰も通さない
+func tokenMatches(presented, expected string) bool {
+	return expected != "" && strings.HasPrefix(presented, "sk-") &&
+		subtle.ConstantTimeCompare([]byte(presented), []byte(expected)) == 1
 }
 
 func (s *Server) handleHealthCheck(w http.ResponseWriter, r *http.Request) {

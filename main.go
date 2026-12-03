@@ -35,6 +35,21 @@ func main() {
 	defer db.Close()
 
 	srv := NewServer(db, readToken, writeToken)
+	// 読みを Kubernetes の ServiceAccount token(audience health-auto-export)でも受ける。
+	// SA_READ_CALLERS="system:serviceaccount:<ns>:<sa>=名前,..."。空なら READ_TOKEN だけ
+	if spec := os.Getenv("SA_READ_CALLERS"); spec != "" {
+		callers, err := ParseSACallers(spec)
+		if err != nil {
+			log.Fatalf("SA_READ_CALLERS: %v", err)
+		}
+		keys, err := KubeKeySet()
+		if err != nil {
+			log.Fatalf("SA token の検証の準備ができない: %v", err)
+		}
+		if srv.readSA, err = NewSATokenVerifier("health-auto-export", callers, keys); err != nil {
+			log.Fatal(err)
+		}
+	}
 	addr := fmt.Sprintf(":%s", port)
 	log.Printf("Starting server on %s", addr)
 	log.Fatal(http.ListenAndServe(addr, srv.Handler()))
